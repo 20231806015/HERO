@@ -1,0 +1,67 @@
+//
+// Created by fish on 2024/12/18.
+//
+
+#include "app_vision.h"
+
+#include <algorithm>
+#include <cstring>
+#include <cmath>
+
+#include "app_ins.h"
+#include "bsp_uart.h"
+#include "alg_crc.h"
+#include "bsp_def.h"
+
+using namespace vision;
+
+static RecvPacket rx_packet;
+static VisionData vision_data;
+static auto ins = app_ins_data();
+
+float lst_yaw_data = 0;
+int data_freezed_count = 0;
+
+void uart_rx_callback(bsp_uart_e e, uint8_t *s, uint16_t l) {
+	// bsp_uart_send(E_UART_DEBUG, s, l);
+	if(l < sizeof rx_packet) return;
+	if(s[0] == rx_packet.header and s[l - 1] == rx_packet.tail)
+		std::copy_n(s, sizeof rx_packet, reinterpret_cast <uint8_t *> (&rx_packet));
+	if(std::abs(rx_packet.pitch_angle) > 361 or std::abs(rx_packet.yaw_angle) > 361) return;
+	vision_data.activate = rx_packet.mode != '0' and rx_packet.mode != 0;
+	vision_data.pitch = rx_packet.pitch_angle;
+	vision_data.yaw = rx_packet.yaw_angle;
+	vision_data.distance = rx_packet.distance;
+	vision_data.recv_count ++;
+
+	if(vision_data.yaw == lst_yaw_data) {
+		if(++data_freezed_count > 100) {
+			data_freezed_count = 100;
+			vision_data.activate = false;
+		}
+	} else {
+		data_freezed_count = 0;
+		lst_yaw_data = vision_data.yaw;
+	}
+}
+
+void vision::init() {
+	bsp_uart_set_callback(E_UART_VISION, uart_rx_callback);
+}
+
+RecvPacket *vision::recv() {
+	return &rx_packet;
+}
+
+VisionData* vision::data() {
+	return &vision_data;
+}
+
+void vision::send(char detect_color) {
+	SendPacket pkg = {
+		.detect_color = detect_color,
+		.pitch_angle = ins->roll,
+		.yaw_angle = ins->yaw
+	};
+	bsp_uart_send(E_UART_VISION, reinterpret_cast <uint8_t *> (&pkg), sizeof pkg);
+}
