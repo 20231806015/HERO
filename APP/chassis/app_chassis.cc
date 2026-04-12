@@ -166,7 +166,7 @@ void app_chassis_task(void *args) {
 	        rc_connect = true;
 	    }
 	    rc_time_last = rc_time_now;
-		vx = -1.0 * rc->rc_l[0] *6 , vy = -1.0 * rc->rc_l[1] * 6;// 左侧摇杆水平 -> vy（右为正）左侧摇杆垂直 -> vx（前为正）
+		vx = -1.0 * rc->rc_l[0] * 6 , vy = -1.0 * rc->rc_l[1] * 6;// 左侧摇杆水平 -> vy（右为正）左侧摇杆垂直 -> vx（前为正）
 	    rotate = rc->reserved * 3000.0 / 660.0;// 保留通道 -> 旋转速度
         // 2. 坐标变换：根据云台偏航角调整底盘运动方向
 		auto theta = std::atan2(vy, vx), r = std::sqrt((vx * vx) + (vy * vy));

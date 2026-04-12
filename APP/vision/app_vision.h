@@ -37,7 +37,7 @@ namespace vision {
         float vy;                   // 目标在世界坐标系下 y 方向的速度
         float vz;                   // 目标在世界坐标系下 z 方向的速度
         float v_yaw;                // 目标旋转的角速度
-        float r1;                   // 目中一组装甲板标其相对中心的半径
+        float r1;                   // 目标其中一组装甲板相对中心的半径
         float r2;                   // 目标另一组装甲板相对中心的半径
         float dz;                   // tracking 中的装甲板的上一块装甲板的 z 轴位置
         uint16_t checksum = 0;
@@ -52,8 +52,35 @@ namespace vision {
         unsigned int time_stamp = 0;
 	};
 
+    struct GimbalToVision {
+        uint8_t head[2] = {'S', 'P'};
+        uint8_t mode{};
+        float q[4]{};
+        float yaw{};
+        float yaw_vel{};
+        float pitch{};
+        float pitch_vel{};
+        float bullet_speed{};
+        uint16_t bullet_count{};
+        uint16_t crc = 0;
+    } __attribute__((packed));
+
+    struct VisionToGimbal {
+        uint8_t head[2] = {'S', 'P'};
+        uint8_t mode{};
+        float yaw{};
+        float yaw_vel{};
+        float yaw_acc{};
+        float pitch{};
+        float pitch_vel{};
+        float pitch_acc{};
+        uint16_t crc = 0;
+    } __attribute__((packed));
+
     void init();
     RecvPacket *recv();
     VisionData *data();
+    VisionToGimbal *vision_to_gimbal();
     void send(uint8_t detect_color, bool reset_tracker);
+    void send(GimbalToVision pkg);
 }

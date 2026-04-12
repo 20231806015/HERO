@@ -21,6 +21,7 @@ using namespace vision;
 static RecvPacket rx_packet;
 static VisionData vision_data;
 static auto ins = app_ins_data();
+static VisionToGimbal vision_to_gimbal_data = {};
 
 std::tuple<float, float, float> calc_pitch_yaw_dist(float x, float y, float z) {
     float n = std::sqrt(x * x + y * y + z * z);
@@ -29,38 +30,43 @@ std::tuple<float, float, float> calc_pitch_yaw_dist(float x, float y, float z) {
 
 float x, y, z;
 
+// void uart_rx_callback(bsp_uart_e e, uint8_t *s, uint16_t l) {
+//     if(l < sizeof rx_packet) return;
+//     if(!CRC16::verify(s, l)) return;
+//     std::copy_n(s, sizeof rx_packet, reinterpret_cast <uint8_t *> (&rx_packet));
+//     if(std::abs(rx_packet.x) > 1e4 ||
+//        std::abs(rx_packet.y) > 1e4 ||
+//        std::abs(rx_packet.z) > 1e4 ||
+//        std::abs(rx_packet.r1) > 1e4 ||
+//        std::abs(rx_packet.r2) > 1e4) return;
+//     if(rx_packet.tracking) {
+//         // x = rx_packet.x - rx_packet.r1 * std::cos(rx_packet.yaw);
+//         // y = rx_packet.y - rx_packet.r1 * std::sin(rx_packet.yaw);
+//         // z = rx_packet.z;
+//         // std::tie(vision_data.pitch, vision_data.yaw, vision_data.distance) = calc_pitch_yaw_dist(
+//         //     x, y, z - 0.05
+//         // );
+//
+//         std::tie(vision_data.pitch, vision_data.yaw) = shoot::solve(
+//             &rx_packet, ins->yaw / 180 * M_PI, ins->roll / 180 * M_PI
+//         );
+//
+//         if(std::isnan(vision_data.yaw) or std::isnan(vision_data.pitch))
+//             while(true) __NOP();
+//
+//         vision_data.yaw *= 180 / M_PI;
+//         vision_data.pitch *= 180 / M_PI;
+//     } else {
+//         vision_data.yaw = vision_data.pitch = 0;
+//     }
+//     vision_data.activate = rx_packet.tracking;
+//     vision_data.recv_count ++;
+//     vision_data.time_stamp = bsp_time_get_ms();
+// }
+
 void uart_rx_callback(bsp_uart_e e, uint8_t *s, uint16_t l) {
-    if(l < sizeof rx_packet) return;
-    if(!CRC16::verify(s, l)) return;
-    std::copy_n(s, sizeof rx_packet, reinterpret_cast <uint8_t *> (&rx_packet));
-    if(std::abs(rx_packet.x) > 1e4 ||
-       std::abs(rx_packet.y) > 1e4 ||
-       std::abs(rx_packet.z) > 1e4 ||
-       std::abs(rx_packet.r1) > 1e4 ||
-       std::abs(rx_packet.r2) > 1e4) return;
-    if(rx_packet.tracking) {
-        // x = rx_packet.x - rx_packet.r1 * std::cos(rx_packet.yaw);
-        // y = rx_packet.y - rx_packet.r1 * std::sin(rx_packet.yaw);
-        // z = rx_packet.z;
-        // std::tie(vision_data.pitch, vision_data.yaw, vision_data.distance) = calc_pitch_yaw_dist(
-        //     x, y, z - 0.05
-        // );
-
-        std::tie(vision_data.pitch, vision_data.yaw) = shoot::solve(
-            &rx_packet, ins->yaw / 180 * M_PI, ins->roll / 180 * M_PI
-        );
-
-        if(std::isnan(vision_data.yaw) or std::isnan(vision_data.pitch))
-            while(true) __NOP();
-
-        vision_data.yaw *= 180 / M_PI;
-        vision_data.pitch *= 180 / M_PI;
-    } else {
-        vision_data.yaw = vision_data.pitch = 0;
-    }
-    vision_data.activate = rx_packet.tracking;
-    vision_data.recv_count ++;
-    vision_data.time_stamp = bsp_time_get_ms();
+    if(l < sizeof vision_to_gimbal_data) return;
+    std::copy_n(s, sizeof vision_to_gimbal_data, reinterpret_cast <uint8_t *> (&vision_to_gimbal_data));
 }
 
 void vision::init() {
@@ -73,6 +79,10 @@ RecvPacket *vision::recv() {
 
 VisionData *vision::data() {
     return &vision_data;
+}
+
+VisionToGimbal *vision::vision_to_gimbal() {
+    return &vision_to_gimbal_data;
 }
 
 void vision::send(uint8_t detect_color, bool reset_tracker) {
@@ -93,5 +103,10 @@ void vision::send(uint8_t detect_color, bool reset_tracker) {
 
     CRC16::append(pkg);
 
+    bsp_uart_send(E_UART_VISION, reinterpret_cast <uint8_t *> (&pkg), sizeof pkg);
+}
+
+void vision::send(GimbalToVision pkg) {
+    CRC16::append(pkg);
     bsp_uart_send(E_UART_VISION, reinterpret_cast <uint8_t *> (&pkg), sizeof pkg);
 }

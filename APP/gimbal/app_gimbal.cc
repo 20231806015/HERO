@@ -10,6 +10,7 @@
 #include <distance_functions.h>
 
 #include "alg_filter.h"
+#include "alg_quaternion_ekf.h"
 #include "app_ins.h"
 #include "app_motor.h"
 #include "app_msg.h"
@@ -86,7 +87,8 @@ static float degree_delta(float current, float target) {
 
 const auto ins = app_ins_data();   // IMU数据（姿态角、角速度）
 const auto aim = vision::data();// 视觉模块数据（自瞄目标信息）
-
+const auto vis_gimbal = vision::vision_to_gimbal();
+vision::GimbalToVision gimbal_to_vis = {};
 
 
 // 云台目标角度与输出
@@ -100,6 +102,7 @@ int8_t yaw_rc_control = 0;//执行遥控器控制
 float m_trigger_update = 0;
 float m_trigger_angle_per = 0;
 bool turning = false;
+uint16_t trigger_num = 0;
 // 向底盘发送云台状态（通过CAN总线）
 void send_msg_to_chassis() {
     app_msg_gimbal_to_chassis pkg = {};
@@ -146,6 +149,7 @@ void fire_fsm::TIM_Calculate_PeriodElapsedCallback() {
                 if(status[Now_Status_Serial].Count_Time > 50) {
                     Set_Status(fire_flag_disable);
                     m_trigger_location.clear();
+                    m_trigger_angle_per = 0;
                 }
             }
             else {
@@ -161,6 +165,7 @@ void fire_fsm::TIM_Calculate_PeriodElapsedCallback() {
                 // 鼠标左键松开，停止连发，返回待射击状态
                 m_trigger.update(0);
                 Set_Status(fire_flag_disable);
+                trigger_num = (m_trigger_angle_per - m_trigger.angle) / 60.0f * 19.20321;
             }
             break;
         }
@@ -172,6 +177,7 @@ void fire_fsm::TIM_Calculate_PeriodElapsedCallback() {
                 if (status[Now_Status_Serial].Count_Time >= multi_shot_count) {
                     // 长按进入连发状态l
                     Set_Status(fire_flag_multi_shot);
+                    m_trigger_angle_per = m_trigger.angle;
                 }
             }
             else {
@@ -283,7 +289,7 @@ void app_gimbal_task(void *args) {
         }
         else {
             if(turning == false) {
-                yaw_target -= static_cast <float> (chassis_rc.rc_r[0]) * 0.0005f; // 左右摇杆控制偏航
+                yaw_target -= static_cast <float> (chassis_rc.rc_r[0]) * 0.008f; // 左右摇杆控制偏航
             }
             yaw_sum_angle += degree_delta(yaw_lst_angle, ins->yaw);// 计算偏航角累积（用于积分控制）
             yaw_lst_angle = ins->yaw;
@@ -314,7 +320,7 @@ void app_gimbal_task(void *args) {
         }
 
         /* Pitch Control */
-        pit_target -= static_cast <float> (chassis_rc.rc_r[1]) * 0.0002f;// 上下摇杆控制俯仰
+        pit_target -= static_cast <float> (chassis_rc.rc_r[1]) * 0.0008f;// 上下摇杆控制俯仰
         if(pit_target < -23) pit_target = -23;
         if(pit_target >  25) pit_target =  25; // 限制俯仰角度范围
 
@@ -327,40 +333,58 @@ void app_gimbal_task(void *args) {
         shoot.TIM_Calculate_PeriodElapsedCallback();
         //app_shoot();
 
-        if(count)
+        gimbal_to_vis.mode = 1;
+        gimbal_to_vis.q[0] = QEKF_INS.q[0];
+        gimbal_to_vis.q[1] = QEKF_INS.q[1];
+        gimbal_to_vis.q[2] = QEKF_INS.q[2];
+        gimbal_to_vis.q[3] = QEKF_INS.q[3];
+        gimbal_to_vis.yaw = static_cast<float>(ins->yaw / 180.0f * M_PI);
+        gimbal_to_vis.yaw_vel = static_cast<float>(ins->raw.gyro[2]);
+        gimbal_to_vis.pitch = static_cast<float>(ins->roll / 180.0f * M_PI);
+        gimbal_to_vis.pitch_vel = static_cast<float>(ins->raw.gyro[0]);
+        gimbal_to_vis.bullet_speed = 18;
+        gimbal_to_vis.bullet_count = 10;
+        vision::send(gimbal_to_vis);
+
+        if(vis_gimbal->pitch_vel > 1e-6 || vis_gimbal->yaw_vel > 1e-6) {
+            yaw_target = vis_gimbal->yaw / PI * 180.0f;
+            pit_target = vis_gimbal->pitch / PI * 180.0f;
+        }
+
+        // if(count)
             // vision::send(0, false);
         count ^= 1;
         // pitch 下正，yaw 右正
 
-        if(!aimed) {
-            if(aim->activate) {
-                if(++aim_count == 250)
-                    aimed = true, aim_count = 0;
-            } else {
-                aim_count = 0;
-            }
-        } else {
-            if(!aim->activate) {
-                if(++aim_count == 250)
-                    aimed = false, aim_count = 0;
-            } else {
-                aim_count = 0;
-            }
-        }
-
-        if(aim->activate and chassis_rc.s_r == 1 and bsp_time_get_ms() - aim->time_stamp < 100) {
-            // yaw_target = ins->yaw + aim->yaw;
-            // pit_target = ins->roll + aim->pitch;
-            yaw_target = aim->yaw, pit_target = -aim->pitch;
-        }
-
-        lst_aim_yaw = aim->yaw, lst_aim_pit = aim->pitch;
-
-        app_msg_vofa_send(E_UART_VISION, {
-            m_trigger.angle,
-            m_trigger_angle_per,
-            m_trigger_update
-        });
+        // if(!aimed) {
+        //     if(aim->activate) {
+        //         if(++aim_count == 250)
+        //             aimed = true, aim_count = 0;
+        //     } else {
+        //         aim_count = 0;
+        //     }
+        // } else {
+        //     if(!aim->activate) {
+        //         if(++aim_count == 250)
+        //             aimed = false, aim_count = 0;
+        //     } else {
+        //         aim_count = 0;
+        //     }
+        // }
+        //
+        // if(aim->activate and chassis_rc.s_r == 1 and bsp_time_get_ms() - aim->time_stamp < 100) {
+        //     // yaw_target = ins->yaw + aim->yaw;
+        //     // pit_target = ins->roll + aim->pitch;
+        //     yaw_target = aim->yaw, pit_target = -aim->pitch;
+        // }
+        //
+        // lst_aim_yaw = aim->yaw, lst_aim_pit = aim->pitch;
+        //
+        // app_msg_vofa_send(E_UART_VISION, {
+        //     m_trigger.angle,
+        //     m_trigger_angle_per,
+        //     m_trigger_update
+        // });
 
         if(chassis_keyboard.keyboard & 0x8000)
         {
@@ -404,7 +428,7 @@ void app_gimbal_init() {
     ));
     m_right_shoot.init();
 
-    // vision::init();
+    vision::init();
 }
 
 #endif
